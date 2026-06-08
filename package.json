@@ -47,6 +47,11 @@
         "title": "Remote-SSH Reveal in File Explorer"
       },
       {
+        "command": "remote-ssh-reveal-explorer.sftpRevealInExplorer",
+        "title": "SFTP Reveal in File Explorer",
+        "category": "Remote-SSH Reveal"
+      },
+      {
         "command": "remote-ssh-reveal-explorer.test",
         "title": "Test Remote-SSH Reveal Extension"
       }
@@ -57,6 +62,11 @@
           "command": "remote-ssh-reveal-explorer.revealInExplorer",
           "when": "remoteName == ssh-remote",
           "group": "6_copypath@1000"
+        },
+        {
+          "command": "remote-ssh-reveal-explorer.sftpRevealInExplorer",
+          "when": "sftp.enabled",
+          "group": "6_copypath@1001"
         }
       ],
       "editor/title/context": [
@@ -64,6 +74,13 @@
           "command": "remote-ssh-reveal-explorer.revealInExplorer",
           "when": "remoteName == ssh-remote",
           "group": "2_files"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "remote-ssh-reveal-explorer.sftpRevealInExplorer",
+          "when": "view == remoteExplorer && viewItem != root",
+          "group": "2_files@100"
         }
       ]
     },

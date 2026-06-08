@@ -8,6 +8,18 @@ interface PathMapping {
   prefixToStrip?: string;
 }
 
+function isValidPath(filePath: string): boolean {
+  if (!filePath || typeof filePath !== 'string') {
+    return false;
+  }
+
+  const unixPathRegex = /^\/[^\0]+$/;
+  const windowsPathRegex = /^([A-Za-z]:[\\/]|\\\\)[^\0]+$/;
+  const relativePathRegex = /^[^\\/][^\0]*$/;
+
+  return unixPathRegex.test(filePath) || windowsPathRegex.test(filePath) || relativePathRegex.test(filePath);
+}
+
 export function activate(context: vscode.ExtensionContext) {
   console.log('Remote-SSH reveal Explorer extension is now active!');
   console.log('Extension context:', context.extensionPath);
@@ -60,9 +72,87 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.window.showInformationMessage('Extension is working!');
   });
 
+  let sftpDisposable = vscode.commands.registerCommand('remote-ssh-reveal-explorer.sftpRevealInExplorer', async function (arg) {
+    let remotePath: string | undefined;
+
+    if (arg && arg.resource && typeof arg.resource.fsPath === 'string') {
+      const fsPath = arg.resource.fsPath;
+      console.log('SFTP Remote Explorer path:', fsPath);
+
+      if (!isValidPath(fsPath)) {
+        vscode.window.showErrorMessage(`Invalid remote path format: ${fsPath}`);
+        return;
+      }
+      remotePath = fsPath;
+    } else if (arg instanceof vscode.Uri) {
+      remotePath = await getRemotePathFromLocal(arg.fsPath);
+      console.log('File Explorer mapped remote path:', remotePath);
+
+      if (!remotePath || !isValidPath(remotePath)) {
+        vscode.window.showErrorMessage('Failed to get valid remote path from SFTP config');
+        return;
+      }
+    } else {
+      vscode.window.showErrorMessage('No valid path provided');
+      return;
+    }
+
+    const dirPath = path.dirname(remotePath!);
+    const localNetworkPath = networkPath(dirPath);
+
+    try {
+      await open(localNetworkPath);
+      vscode.window.showInformationMessage(`Opened folder: ${localNetworkPath}`);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      vscode.window.showErrorMessage(`Failed to open folder: ${localNetworkPath}. Error: ${errorMessage}`);
+    }
+  });
+
   context.subscriptions.push(disposable);
   context.subscriptions.push(testDisposable);
+  context.subscriptions.push(sftpDisposable);
   console.log('Commands registered successfully');
+}
+
+async function getRemotePathFromLocal(localPath: string): Promise<string | undefined> {
+  const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(localPath));
+  if (!workspaceFolder) {
+    return undefined;
+  }
+
+  const configPath = path.join(workspaceFolder.uri.fsPath, '.vscode', 'sftp.json');
+
+  try {
+    const fs = await import('fs');
+    const configContent = await fs.promises.readFile(configPath, 'utf-8');
+    const configs = JSON.parse(configContent);
+    const configArray = Array.isArray(configs) ? configs : [configs];
+
+    const config = configArray[0];
+    if (!config || !config.remotePath) {
+      vscode.window.showErrorMessage('SFTP config does not contain remotePath');
+      return undefined;
+    }
+
+    if (!isValidPath(config.remotePath)) {
+      vscode.window.showErrorMessage(`Invalid remotePath format in SFTP config: ${config.remotePath}`);
+      return undefined;
+    }
+
+    const localContext = config.context
+      ? path.resolve(workspaceFolder.uri.fsPath, config.context)
+      : workspaceFolder.uri.fsPath;
+
+    const relativePath = path.relative(localContext, localPath);
+    const remotePath = path.posix.join(config.remotePath, relativePath);
+
+    return remotePath;
+  } catch (error) {
+    console.error('Failed to read SFTP config:', error);
+    vscode.window.showErrorMessage('Failed to read SFTP config file');
+    return undefined;
+  }
 }
 
 function networkPath(remotePath: string): string {
