@@ -75,16 +75,49 @@ export function activate(context: vscode.ExtensionContext) {
   let sftpDisposable = vscode.commands.registerCommand('remote-ssh-reveal-explorer.sftpRevealInExplorer', async function (arg) {
     let remotePath: string | undefined;
 
-    if (arg && arg.resource && typeof arg.resource.fsPath === 'string') {
-      const fsPath = arg.resource.fsPath;
-      console.log('SFTP Remote Explorer path:', fsPath);
-
-      if (!isValidPath(fsPath)) {
-        vscode.window.showErrorMessage(`Invalid remote path format: ${fsPath}`);
-        return;
+    console.log('SFTP Reveal command called with arg:', arg);
+    console.log('arg type:', typeof arg);
+    console.log('arg instanceof vscode.Uri:', arg instanceof vscode.Uri);
+    if (arg && typeof arg === 'object') {
+      console.log('arg keys:', Object.keys(arg));
+      if (arg.resource) {
+        console.log('arg.resource type:', typeof arg.resource);
+        console.log('arg.resource keys:', Object.keys(arg.resource));
+        console.log('arg.resource.fsPath:', arg.resource.fsPath);
+        console.log('arg.resource.fsPath type:', typeof arg.resource.fsPath);
       }
-      remotePath = fsPath;
-    } else if (arg instanceof vscode.Uri) {
+      if (arg.resourceUri) {
+        console.log('arg.resourceUri:', arg.resourceUri);
+        console.log('arg.resourceUri.fsPath:', arg.resourceUri.fsPath);
+      }
+    }
+
+    if (arg && arg.resource) {
+      const fsPath = arg.resource.fsPath;
+      if (typeof fsPath === 'string') {
+        console.log('SFTP Remote Explorer path from resource.fsPath:', fsPath);
+
+        if (!isValidPath(fsPath)) {
+          vscode.window.showErrorMessage(`Invalid remote path format: ${fsPath}`);
+          return;
+        }
+        remotePath = fsPath;
+      }
+    }
+
+    if (!remotePath && arg && arg.resourceUri instanceof vscode.Uri) {
+      console.log('SFTP Remote Explorer path from resourceUri.fsPath:', arg.resourceUri.fsPath);
+      const fsPath = arg.resourceUri.fsPath;
+      if (typeof fsPath === 'string') {
+        if (!isValidPath(fsPath)) {
+          vscode.window.showErrorMessage(`Invalid remote path format: ${fsPath}`);
+          return;
+        }
+        remotePath = fsPath;
+      }
+    }
+
+    if (!remotePath && arg instanceof vscode.Uri) {
       remotePath = await getRemotePathFromLocal(arg.fsPath);
       console.log('File Explorer mapped remote path:', remotePath);
 
@@ -92,13 +125,19 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.window.showErrorMessage('Failed to get valid remote path from SFTP config');
         return;
       }
-    } else {
-      vscode.window.showErrorMessage('No valid path provided');
+    }
+
+    if (!remotePath) {
+      vscode.window.showErrorMessage('No valid path provided for SFTP reveal');
+      console.error('Failed to extract remote path from arg:', arg);
       return;
     }
 
-    const dirPath = path.dirname(remotePath!);
+    const dirPath = path.dirname(remotePath);
+    console.log('Remote directory path:', dirPath);
+
     const localNetworkPath = networkPath(dirPath);
+    console.log('Mapped local network path:', localNetworkPath);
 
     try {
       await open(localNetworkPath);
@@ -165,28 +204,41 @@ function networkPath(remotePath: string): string {
   const isWindowsRemote = isWindowsPath(remotePath);
   console.log('Is Windows remote:', isWindowsRemote);
 
+  let normalizedRemotePath = remotePath;
+  if (isWindowsRemote) {
+    normalizedRemotePath = normalizeWindowsPath(remotePath);
+    console.log('Normalized remote path:', normalizedRemotePath);
+  }
+
   for (const mapping of pathMappings) {
     console.log('Checking mapping:', mapping.remotePrefix, '->', mapping.networkPath);
     
+    let normalizedRemotePrefix = mapping.remotePrefix;
+    let normalizedPrefixToStrip = mapping.prefixToStrip;
+    
+    if (isWindowsRemote) {
+      normalizedRemotePrefix = normalizeWindowsPath(mapping.remotePrefix);
+      if (mapping.prefixToStrip) {
+        normalizedPrefixToStrip = normalizeWindowsPath(mapping.prefixToStrip);
+      }
+      console.log('Normalized remotePrefix:', normalizedRemotePrefix);
+    }
+    
     const matches = isWindowsRemote 
-      ? remotePath.toLowerCase().startsWith(mapping.remotePrefix.toLowerCase())
-      : remotePath.startsWith(mapping.remotePrefix);
+      ? normalizedRemotePath.toLowerCase().startsWith(normalizedRemotePrefix.toLowerCase())
+      : normalizedRemotePath.startsWith(normalizedRemotePrefix);
     
     if (matches) {
-      const actualPrefixLength = isWindowsRemote 
-        ? mapping.remotePrefix.length
-        : mapping.remotePrefix.length;
-      
-      let strippedPath = remotePath.slice(actualPrefixLength);
+      let strippedPath = normalizedRemotePath.slice(normalizedRemotePrefix.length);
       console.log('Stripped path after remotePrefix:', strippedPath);
 
-      if (mapping.prefixToStrip) {
+      if (normalizedPrefixToStrip) {
         const prefixMatches = isWindowsRemote
-          ? strippedPath.toLowerCase().startsWith(mapping.prefixToStrip.toLowerCase())
-          : strippedPath.startsWith(mapping.prefixToStrip);
+          ? strippedPath.toLowerCase().startsWith(normalizedPrefixToStrip.toLowerCase())
+          : strippedPath.startsWith(normalizedPrefixToStrip);
         
         if (prefixMatches) {
-          strippedPath = strippedPath.slice(mapping.prefixToStrip.length);
+          strippedPath = strippedPath.slice(normalizedPrefixToStrip.length);
           console.log('Stripped path after prefixToStrip:', strippedPath);
         }
       }
@@ -200,14 +252,19 @@ function networkPath(remotePath: string): string {
   console.log('No mapping matched, using fallback configuration');
   const prefixToStrip = config.get<string>("pathPrefixToStrip", "");
   
-  let remotepathWithoutPrefix = remotePath;
+  let remotepathWithoutPrefix = normalizedRemotePath;
   if (prefixToStrip) {
+    let normalizedPrefixToStrip = prefixToStrip;
+    if (isWindowsRemote) {
+      normalizedPrefixToStrip = normalizeWindowsPath(prefixToStrip);
+    }
+    
     const matches = isWindowsRemote
-      ? remotePath.toLowerCase().startsWith(prefixToStrip.toLowerCase())
-      : remotePath.startsWith(prefixToStrip);
+      ? normalizedRemotePath.toLowerCase().startsWith(normalizedPrefixToStrip.toLowerCase())
+      : normalizedRemotePath.startsWith(normalizedPrefixToStrip);
     
     if (matches) {
-      remotepathWithoutPrefix = remotePath.slice(prefixToStrip.length);
+      remotepathWithoutPrefix = normalizedRemotePath.slice(normalizedPrefixToStrip.length);
     }
   }
 
@@ -219,7 +276,12 @@ function networkPath(remotePath: string): string {
 
 function isWindowsPath(filePath: string): boolean {
   const windowsPathRegex = /^[A-Za-z]:[\\/]/;
-  return windowsPathRegex.test(filePath);
+  const uncPathRegex = /^\\\\/;
+  return windowsPathRegex.test(filePath) || uncPathRegex.test(filePath);
+}
+
+function normalizeWindowsPath(filePath: string): string {
+  return filePath.replace(/\//g, '\\');
 }
 
 export function deactivate() { }
